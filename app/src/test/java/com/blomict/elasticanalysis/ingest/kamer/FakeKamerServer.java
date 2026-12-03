@@ -19,11 +19,11 @@ import java.util.regex.Pattern;
 /**
  * A stand-in for the Kamer's SyncFeed on the loopback interface. It serves the pages in {@code
  * src/test/resources/kamer} with {@code {base}} replaced by its own address, and a small file for
- * each document.
+ * each document: real PDF and Word files from {@code src/test/resources/kamer/files}.
  */
 public final class FakeKamerServer implements AutoCloseable {
 
-  /** A live PDF; page 2 publishes a second version of it. */
+  /** A live PDF without a text layer, like a scan; page 2 publishes a second version with text. */
   public static final String A = "a240f7ba-aa29-449f-8277-ec31cb1ee0d6";
 
   /** The file name of the second version of A. */
@@ -49,9 +49,9 @@ public final class FakeKamerServer implements AutoCloseable {
   private static final Pattern SKIPTOKEN = Pattern.compile("skiptoken=(\\d+)");
   private static final Map<String, byte[]> FILES =
       Map.of(
-          A, ascii("%PDF-1.7 fixture: convocatie Luisterlijn, version 1"),
-          A_V2, ascii("%PDF-1.7 fixture: convocatie Luisterlijn, version 2"),
-          B, ascii("PK fixture: brief regering over omroepen"),
+          A, fixture("a-v1.pdf"),
+          A_V2, fixture("a-v2.pdf"),
+          B, fixture("b.docx"),
           D, filled(4096),
           E, ascii("fixture: a document the feed says little about"));
 
@@ -165,6 +165,23 @@ public final class FakeKamerServer implements AutoCloseable {
       try (OutputStream out = exchange.getResponseBody()) {
         out.write(body);
       }
+    }
+  }
+
+  /**
+   * Reads a fixture file.
+   *
+   * @param name its name in {@code src/test/resources/kamer/files}
+   * @return its bytes
+   */
+  public static byte[] fixture(String name) {
+    try (InputStream in = FakeKamerServer.class.getResourceAsStream("/kamer/files/" + name)) {
+      if (in == null) {
+        throw new IllegalArgumentException("no fixture file " + name);
+      }
+      return in.readAllBytes();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 

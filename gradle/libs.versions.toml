@@ -5,12 +5,16 @@ nullaway = "0.14.4"
 google-java-format = "2.0.0"
 jacoco = "0.8.16"
 elasticsearch = "9.5.7"
+tika = "4.2.0"
 
 [libraries]
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
 nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
 elasticsearch-java = { module = "co.elastic.clients:elasticsearch-java", version.ref = "elasticsearch" }
+tika-core = { module = "org.apache.tika:tika-core", version.ref = "tika" }
+tika-parser-pdf = { module = "org.apache.tika:tika-parser-pdf-module", version.ref = "tika" }
+tika-parser-microsoft = { module = "org.apache.tika:tika-parser-microsoft-module", version.ref = "tika" }
 
 # Gradle plugins, used as dependencies of build-logic.
 spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version = "8.12.0" }

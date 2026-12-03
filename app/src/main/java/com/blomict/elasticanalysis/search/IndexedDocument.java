@@ -18,6 +18,7 @@ import org.jspecify.annotations.Nullable;
  * @param kind the source's document type
  * @param date the document's own date
  * @param reference the source's document number
+ * @param text the text extracted from the original, if it has any; search results leave it out
  */
 public record IndexedDocument(
     String documentId,
@@ -31,4 +32,5 @@ public record IndexedDocument(
     @Nullable String subject,
     @Nullable String kind,
     @Nullable String date,
-    @Nullable String reference) {}
+    @Nullable String reference,
+    @Nullable String text) {}

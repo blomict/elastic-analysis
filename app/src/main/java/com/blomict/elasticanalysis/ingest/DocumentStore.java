@@ -31,19 +31,22 @@ public class DocumentStore {
   }
 
   /**
-   * Stores a document version unless the same bytes are already stored for it.
+   * Stores a document version unless the same bytes are already stored and indexed for it.
+   *
+   * <p>A version that was stored but never indexed, because the run stopped in between, is returned
+   * again so that it gets indexed now. So is a version the source withdrew and later published
+   * again.
    *
    * @param source the source's name
    * @param document the collected document
    * @param collectedAt when it was collected
-   * @return the stored version, or empty if these bytes were already stored for this document
+   * @return the version to index, or empty if these bytes are already stored and indexed
    */
   @Transactional
   public Optional<StoredDocument> store(
       String source, CollectedDocument document, Instant collectedAt) {
     byte[] content = document.content();
     ContentHash hash = ContentHash.of(content);
-    OffsetDateTime at = utc(collectedAt);
     jdbc.update(
         """
         INSERT INTO document_content (content_hash, bytes, stored_at) VALUES (?, ?, ?)
@@ -51,27 +54,29 @@ public class DocumentStore {
         """,
         hash.hex(),
         content,
-        at);
-    // A document the source withdrew and later published again with the same bytes comes back.
-    List<UUID> ids =
+        utc(collectedAt));
+    List<Row> rows =
         jdbc.query(
             """
             INSERT INTO document
                 (id, source, source_id, source_url, content_hash, media_type, collected_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (source, source_id, content_hash) DO UPDATE SET withdrawn_at = NULL
-                WHERE document.withdrawn_at IS NOT NULL
-            RETURNING id\
+                WHERE document.withdrawn_at IS NOT NULL OR document.indexed_at IS NULL
+            RETURNING id, collected_at\
             """,
-            (row, rowNumber) -> row.getObject(1, UUID.class),
+            (row, rowNumber) ->
+                new Row(
+                    row.getObject("id", UUID.class),
+                    row.getObject("collected_at", OffsetDateTime.class).toInstant()),
             UUID.randomUUID(),
             source,
             document.sourceId(),
             document.sourceUrl().toString(),
             hash.hex(),
             document.mediaType(),
-            at);
-    if (ids.isEmpty()) {
+            utc(collectedAt));
+    if (rows.isEmpty()) {
       return Optional.empty();
     }
     boolean earlier =
@@ -86,7 +91,19 @@ public class DocumentStore {
                 document.sourceId(),
                 hash.hex())
             .isEmpty();
-    return Optional.of(new StoredDocument(ids.getFirst(), hash, collectedAt, earlier));
+    Row stored = rows.getFirst();
+    return Optional.of(new StoredDocument(stored.id(), hash, stored.collectedAt(), earlier));
+  }
+
+  /**
+   * Records that a stored version is in the index, so that a later run with the same bytes skips
+   * it.
+   *
+   * @param id the stored version's identifier
+   * @param at when it was indexed
+   */
+  public void markIndexed(UUID id, Instant at) {
+    jdbc.update("UPDATE document SET indexed_at = ? WHERE id = ?", utc(at), id);
   }
 
   /**
@@ -108,6 +125,9 @@ public class DocumentStore {
         source,
         sourceId);
   }
+
+  /** The columns {@link #store} reads back from an inserted or re-offered row. */
+  private record Row(UUID id, Instant collectedAt) {}
 
   private static OffsetDateTime utc(Instant instant) {
     return instant.atOffset(ZoneOffset.UTC);
