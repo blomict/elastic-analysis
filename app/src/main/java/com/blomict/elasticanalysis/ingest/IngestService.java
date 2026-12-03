@@ -1,5 +1,7 @@
 package com.blomict.elasticanalysis.ingest;
 
+import com.blomict.elasticanalysis.extract.Extraction;
+import com.blomict.elasticanalysis.extract.ExtractionService;
 import com.blomict.elasticanalysis.search.DocumentIndex;
 import com.blomict.elasticanalysis.search.IndexedDocument;
 import java.io.IOException;
@@ -9,8 +11,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Runs a source plug-in: fetches batches from the stored cursor, keeps each original with its
- * provenance, indexes it, removes withdrawn documents from the index, and saves the cursor after
- * every batch so that a crash repeats at most one batch.
+ * provenance, extracts its text, indexes it, removes withdrawn documents from the index, and saves
+ * the cursor after every batch so that a crash repeats at most one batch.
  */
 @Service
 public class IngestService {
@@ -18,6 +20,7 @@ public class IngestService {
   private final DocumentStore documents;
   private final CursorStore cursors;
   private final DocumentIndex index;
+  private final ExtractionService extraction;
 
   /**
    * Creates the service.
@@ -25,11 +28,17 @@ public class IngestService {
    * @param documents where originals are kept
    * @param cursors where resume positions are kept
    * @param index the search index
+   * @param extraction gives each original its text
    */
-  public IngestService(DocumentStore documents, CursorStore cursors, DocumentIndex index) {
+  public IngestService(
+      DocumentStore documents,
+      CursorStore cursors,
+      DocumentIndex index,
+      ExtractionService extraction) {
     this.documents = documents;
     this.cursors = cursors;
     this.index = index;
+    this.extraction = extraction;
   }
 
   /**
@@ -79,21 +88,25 @@ public class IngestService {
     return new IngestReport(source, batches, stored, unchanged, withdrawn, skipped, caughtUp);
   }
 
-  private boolean collect(String source, CollectedDocument document) throws IOException {
+  private boolean collect(String source, CollectedDocument document)
+      throws IOException, InterruptedException {
     Optional<StoredDocument> stored = documents.store(source, document, Instant.now());
     if (stored.isEmpty()) {
       return false;
     }
     StoredDocument version = stored.get();
+    Extraction text =
+        extraction.textFor(version.contentHash(), document.content(), document.mediaType());
     if (version.replacesEarlierVersion()) {
       index.remove(source, document.sourceId());
     }
-    index.add(indexEntry(source, document, version));
+    index.add(indexEntry(source, document, version, text));
+    documents.markIndexed(version.id(), Instant.now());
     return true;
   }
 
   private static IndexedDocument indexEntry(
-      String source, CollectedDocument document, StoredDocument stored) {
+      String source, CollectedDocument document, StoredDocument stored, Extraction text) {
     Description description = document.description();
     return new IndexedDocument(
         stored.id().toString(),
@@ -107,7 +120,8 @@ public class IngestService {
         description.subject(),
         description.kind(),
         description.date(),
-        description.reference());
+        description.reference(),
+        text.status().hasText() ? text.text() : null);
   }
 
   private boolean withdraw(String source, Withdrawal withdrawal) throws IOException {

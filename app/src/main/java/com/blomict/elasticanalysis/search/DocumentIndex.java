@@ -1,10 +1,17 @@
 package com.blomict.elasticanalysis.search;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.Conflicts;
 import co.elastic.clients.elasticsearch._types.Refresh;
 import co.elastic.clients.elasticsearch._types.mapping.DynamicMapping;
+import co.elastic.clients.elasticsearch._types.mapping.Property;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.search.HighlightField;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import co.elastic.clients.elasticsearch.indices.resolve_index.ResolveIndexItem;
+import co.elastic.clients.json.JsonData;
+import co.elastic.clients.util.NamedValue;
+import co.elastic.clients.util.ObjectBuilder;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -26,11 +33,15 @@ public class DocumentIndex {
 
   private static final String PATTERN = PREFIX + "*";
   private static final String TEMPLATE = "elastic-analysis-standard";
+  private static final String TEXT = "text";
   private static final DateTimeFormatter MONTH =
       DateTimeFormatter.ofPattern("yyyy-MM").withZone(ZoneOffset.UTC);
 
+  /** Below Elasticsearch's default limit of 1,000,000, so long texts never fail a search. */
+  private static final int MAX_ANALYZED_OFFSET = 900_000;
+
   private final ElasticsearchClient client;
-  private boolean templateReady;
+  private boolean mappingReady;
 
   /**
    * Creates the index.
@@ -49,7 +60,7 @@ public class DocumentIndex {
    * @throws IOException if Elasticsearch cannot be reached or refuses the entry
    */
   public synchronized void add(IndexedDocument document) throws IOException {
-    ensureTemplate();
+    ensureMapping();
     String index = PREFIX + MONTH.format(Instant.parse(document.collectedAt()));
     client.index(request ->
         request
@@ -57,6 +68,27 @@ public class DocumentIndex {
             .id(document.source() + ":" + document.sourceId())
             .document(document)
             .refresh(Refresh.WaitFor));
+  }
+
+  /**
+   * Sets the text of every indexed entry whose original has this hash, in every month.
+   *
+   * @param contentHash the original's SHA-256, in hex
+   * @param text the text extracted from it
+   * @throws IOException if Elasticsearch cannot be reached
+   */
+  public synchronized void addText(String contentHash, String text) throws IOException {
+    ensureMapping();
+    client.updateByQuery(request ->
+        request
+            .index(PATTERN)
+            .query(query -> query.term(term -> term.field("contentHash").value(contentHash)))
+            .script(script ->
+                script
+                    .source(source -> source.scriptString("ctx._source.text = params.text"))
+                    .params(TEXT, JsonData.of(text)))
+            .conflicts(Conflicts.Proceed)
+            .refresh(true));
   }
 
   /**
@@ -78,14 +110,14 @@ public class DocumentIndex {
   }
 
   /**
-   * Searches titles, subjects, document types and document numbers.
+   * Searches titles, subjects, document types, document numbers and the extracted text.
    *
-   * @param text the words to search for
+   * @param words the words to search for
    * @param size the most hits to return
-   * @return the best hits, best first
+   * @return the best hits, best first, each without its full text but with matching passages
    * @throws IOException if Elasticsearch cannot be reached
    */
-  public List<IndexedDocument> search(String text, int size) throws IOException {
+  public List<SearchHit> search(String words, int size) throws IOException {
     SearchResponse<IndexedDocument> response =
         client.search(
             request ->
@@ -94,13 +126,34 @@ public class DocumentIndex {
                     .size(size)
                     .query(query ->
                         query.multiMatch(match ->
-                            match.query(text).fields("title^2", "subject", "kind", "reference"))),
+                            match
+                                .query(words)
+                                .fields("title^2", "subject", "kind", "reference", TEXT)))
+                    .source(source -> source.filter(filter -> filter.excludes(TEXT)))
+                    .highlight(highlight ->
+                        highlight
+                            .maxAnalyzedOffset(MAX_ANALYZED_OFFSET)
+                            .fields(
+                                NamedValue.of(
+                                    TEXT,
+                                    HighlightField.of(
+                                        field -> field.fragmentSize(160).numberOfFragments(2))))),
             IndexedDocument.class);
-    return response.hits().hits().stream().map(Hit::source).filter(Objects::nonNull).toList();
+    return response.hits().hits().stream().map(DocumentIndex::toSearchHit).toList();
   }
 
-  private void ensureTemplate() throws IOException {
-    if (templateReady) {
+  private static SearchHit toSearchHit(Hit<IndexedDocument> hit) {
+    return new SearchHit(
+        Objects.requireNonNull(hit.source()), hit.highlight().getOrDefault(TEXT, List.of()));
+  }
+
+  /**
+   * Creates or updates the index template, and adds fields that were introduced later to the
+   * monthly indices that already exist. Both requests are idempotent; the second is sent only when
+   * such indices exist.
+   */
+  private void ensureMapping() throws IOException {
+    if (mappingReady) {
       return;
     }
     client
@@ -120,11 +173,26 @@ public class DocumentIndex {
                             .properties("contentHash", p -> p.keyword(k -> k))
                             .properties("mediaType", p -> p.keyword(k -> k))
                             .properties("collectedAt", p -> p.date(d -> d))
-                            .properties("title", p -> p.text(t -> t.analyzer("dutch")))
-                            .properties("subject", p -> p.text(t -> t.analyzer("dutch")))
+                            .properties("title", DocumentIndex::dutchText)
+                            .properties("subject", DocumentIndex::dutchText)
                             .properties("kind", p -> p.keyword(k -> k))
                             .properties("date", p -> p.date(d -> d.ignoreMalformed(true)))
-                            .properties("reference", p -> p.keyword(k -> k)))));
-    templateReady = true;
+                            .properties("reference", p -> p.keyword(k -> k))
+                            .properties(TEXT, DocumentIndex::dutchText))));
+    List<String> existing =
+        client.indices().resolveIndex(request -> request.name(PATTERN)).indices().stream()
+            .map(ResolveIndexItem::name)
+            .toList();
+    if (!existing.isEmpty()) {
+      client
+          .indices()
+          .putMapping(
+              request -> request.index(existing).properties(TEXT, DocumentIndex::dutchText));
+    }
+    mappingReady = true;
+  }
+
+  private static ObjectBuilder<Property> dutchText(Property.Builder property) {
+    return property.text(text -> text.analyzer("dutch"));
   }
 }
