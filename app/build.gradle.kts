@@ -15,11 +15,3 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-// The application class only holds main(), which no test calls: it is left out of the coverage rule.
-tasks.jacocoTestCoverageVerification {
-    classDirectories.setFrom(
-        sourceSets.main.get().output.classesDirs.asFileTree.matching {
-            exclude("**/ElasticAnalysisApplication*")
-        },
-    )
-}

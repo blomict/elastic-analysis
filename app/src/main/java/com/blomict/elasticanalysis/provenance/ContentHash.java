@@ -31,13 +31,22 @@ public final class ContentHash {
    * @return their SHA-256
    */
   public static ContentHash of(byte[] content) {
-    MessageDigest sha256;
+    return new ContentHash(HEX.formatHex(newDigest("SHA-256").digest(content)));
+  }
+
+  /**
+   * Creates a message digest, turning an unknown algorithm into an unchecked exception.
+   *
+   * @param algorithm the JCA algorithm name
+   * @return a fresh digest
+   * @throws IllegalStateException if the JDK does not provide the algorithm
+   */
+  static MessageDigest newDigest(String algorithm) {
     try {
-      sha256 = MessageDigest.getInstance("SHA-256");
+      return MessageDigest.getInstance(algorithm);
     } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is mandatory in every JDK", e);
+      throw new IllegalStateException("the JDK does not provide " + algorithm, e);
     }
-    return new ContentHash(HEX.formatHex(sha256.digest(content)));
   }
 
   /**

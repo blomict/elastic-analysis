@@ -52,6 +52,13 @@ class ContentHashTest {
   }
 
   @Test
+  void anUnknownAlgorithmIsAnUncheckedError() {
+    IllegalStateException e =
+        assertThrows(IllegalStateException.class, () -> ContentHash.newDigest("NO-SUCH-DIGEST"));
+    assertEquals("the JDK does not provide NO-SUCH-DIGEST", e.getMessage());
+  }
+
+  @Test
   void printsWithItsAlgorithm() {
     assertEquals("sha256:" + EMPTY, ContentHash.parse(EMPTY).toString());
   }
