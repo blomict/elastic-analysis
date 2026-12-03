@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Trimmed from the Tweede Kamer SyncFeed (CC0); {base} is replaced by the test server's address. -->
+<feed xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.w3.org/2005/Atom"><title>Gegevensmagazijn SyncFeed (category: Document)</title><link rel="self" href="{base}/SyncFeed/2.0/Feed?skiptoken=3&amp;category=Document" /><link rel="resume" href="{base}/SyncFeed/2.0/Feed?skiptoken=3&amp;category=Document" /><updated>2026-12-03T20:23:30.3331075+01:00</updated><author><name>Tweede Kamer der Staten-Generaal</name><uri>https://opendata.tweedekamer.nl</uri><email>opendata@tweedekamer.nl</email></author><rights>Disclaimer: https://opendata.tweedekamer.nl/disclaimer</rights><id>{base}/SyncFeed/2.0/Feed?skiptoken=3&amp;category=Document</id>
+</feed>
