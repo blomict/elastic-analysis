@@ -42,9 +42,10 @@ jobs:
           # Fails the build if gradle-wrapper.jar does not match an official checksum.
           validate-wrappers: true
 
+      # Integration tests run Linux containers, which only the Linux runner has; it also enforces coverage.
       - name: Build and test
         shell: bash
-        run: ./gradlew build --stacktrace
+        run: ./gradlew build --stacktrace ${{ runner.os == 'Windows' && '-PskipDockerTests' || '' }}
 
       - name: Upload test reports
         if: failure()

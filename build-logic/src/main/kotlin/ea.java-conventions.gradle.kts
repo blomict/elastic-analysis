@@ -55,8 +55,16 @@ jacoco {
     toolVersion = version("jacoco")
 }
 
+// Tests tagged "docker" need Linux containers. `-PskipDockerTests` leaves them out (the Windows CI
+// runner has no Linux containers) and with them the coverage rule, which is enforced on Linux.
+val skipDockerTests = providers.gradleProperty("skipDockerTests").isPresent
+
 tasks.withType<Test>().configureEach {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        if (skipDockerTests) {
+            excludeTags("docker")
+        }
+    }
 }
 
 tasks.test {
@@ -72,6 +80,7 @@ tasks.jacocoTestReport {
 }
 
 tasks.jacocoTestCoverageVerification {
+    enabled = !skipDockerTests
     dependsOn(tasks.test)
     violationRules {
         rule {

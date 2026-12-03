@@ -8,8 +8,21 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 
-@SpringBootTest
+/**
+ * Starts the application without its services: connections to PostgreSQL and Elasticsearch are
+ * opened lazily, so the context starts as long as nothing queries them. StackIntegrationTest covers
+ * the real services.
+ */
+@SpringBootTest(
+    properties = {
+      ElasticAnalysisApplicationTest.UNUSED_DATABASE,
+      ElasticAnalysisApplicationTest.NO_MIGRATIONS
+    })
 class ElasticAnalysisApplicationTest {
+
+  static final String UNUSED_DATABASE =
+      "spring.datasource.url=jdbc:postgresql://localhost:1/unused";
+  static final String NO_MIGRATIONS = "spring.flyway.enabled=false";
 
   @Autowired private ApplicationContext context;
 
@@ -24,7 +37,10 @@ class ElasticAnalysisApplicationTest {
     assertDoesNotThrow(() ->
         ElasticAnalysisApplication.main(
             new String[] {
-              "--spring.main.web-application-type=none", "--spring.main.banner-mode=off"
+              "--spring.main.web-application-type=none",
+              "--spring.main.banner-mode=off",
+              "--" + UNUSED_DATABASE,
+              "--" + NO_MIGRATIONS
             }));
   }
 }

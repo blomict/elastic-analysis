@@ -1,0 +1,25 @@
+# Local stack for elastic-analysis. `./gradlew :app:bootRun` starts it through Spring Boot's
+# Docker Compose support and connects to it; nothing here is meant for production.
+name: elastic-analysis
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+    environment:
+      discovery.type: single-node
+      # Security stays on (users and passwords); only HTTP TLS is off for the local demo.
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: local-dev-only
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports:
+      - "9200"
+
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: elastic_analysis
+      POSTGRES_USER: elastic_analysis
+      POSTGRES_PASSWORD: local-dev-only
+    ports:
+      - "5432"
