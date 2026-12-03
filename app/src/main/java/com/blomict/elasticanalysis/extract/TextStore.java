@@ -13,6 +13,10 @@ import org.springframework.stereotype.Repository;
  * Keeps extracted text in PostgreSQL, keyed by the SHA-256 of the original it came from, with the
  * SHA-256 of the text itself and the extractor that produced it. Text is derived, so the same bytes
  * are read once however many documents share them.
+ *
+ * <p>A {@link ExtractionStatus#TIMED_OUT timed-out} extraction counts as not done: the file may
+ * have been slow only because the machine was busy, so it is read again when next seen, and the new
+ * result replaces the old one. Every other outcome is final.
  */
 @Repository
 public class TextStore {
@@ -29,15 +33,18 @@ public class TextStore {
   }
 
   /**
-   * Finds the stored extraction of an original.
+   * Finds the final extraction of an original.
    *
    * @param hash the original's hash
-   * @return the extraction, or empty if the original has not been read yet
+   * @return the extraction, or empty if the original has not been read yet or its reading timed out
    */
   public Optional<Extraction> find(ContentHash hash) {
     List<Extraction> found =
         jdbc.query(
-            "SELECT status, text, extractor, problem FROM document_text WHERE content_hash = ?",
+            """
+            SELECT status, text, extractor, problem FROM document_text
+            WHERE content_hash = ? AND status <> 'TIMED_OUT'\
+            """,
             (row, rowNumber) ->
                 new Extraction(
                     ExtractionStatus.valueOf(row.getString("status")),
@@ -49,7 +56,8 @@ public class TextStore {
   }
 
   /**
-   * Stores an extraction, unless one is already stored for the original.
+   * Stores an extraction, unless a final one is already stored for the original. It replaces a
+   * timed-out one.
    *
    * @param hash the original's hash
    * @param extraction the extraction
@@ -62,7 +70,14 @@ public class TextStore {
         INSERT INTO document_text
             (content_hash, status, text, text_hash, extractor, problem, extracted_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (content_hash) DO NOTHING\
+        ON CONFLICT (content_hash) DO UPDATE SET
+            status = EXCLUDED.status,
+            text = EXCLUDED.text,
+            text_hash = EXCLUDED.text_hash,
+            extractor = EXCLUDED.extractor,
+            problem = EXCLUDED.problem,
+            extracted_at = EXCLUDED.extracted_at
+        WHERE document_text.status = 'TIMED_OUT'\
         """,
         hash.hex(),
         extraction.status().name(),
@@ -74,7 +89,7 @@ public class TextStore {
   }
 
   /**
-   * Lists originals that have not been read yet, oldest first.
+   * Lists originals that have not been read yet, or whose reading timed out, oldest first.
    *
    * @param limit the most to list
    * @return their hashes
@@ -83,7 +98,9 @@ public class TextStore {
     return jdbc.query(
         """
         SELECT c.content_hash FROM document_content c
-        WHERE NOT EXISTS (SELECT 1 FROM document_text t WHERE t.content_hash = c.content_hash)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM document_text t
+            WHERE t.content_hash = c.content_hash AND t.status <> 'TIMED_OUT')
         ORDER BY c.stored_at, c.content_hash
         LIMIT ?\
         """,

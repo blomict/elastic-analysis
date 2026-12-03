@@ -15,7 +15,7 @@ public enum ExtractionStatus {
   /** The file could not be read. */
   FAILED,
 
-  /** Reading the file took longer than the time limit. */
+  /** Reading the file took longer than the time limit; it is tried again when next seen. */
   TIMED_OUT;
 
   /**

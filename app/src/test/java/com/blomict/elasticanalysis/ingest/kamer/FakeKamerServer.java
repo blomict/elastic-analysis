@@ -38,7 +38,7 @@ public final class FakeKamerServer implements AutoCloseable {
   /** Live, but the feed gives no file. */
   public static final String C = "c0000000-0000-4000-8000-00000000000c";
 
-  /** Live, with a file over the 1 KB limit used in tests. */
+  /** Live, with a file over the 16 KB limit used in tests. */
   public static final String D = "d0000000-0000-4000-8000-00000000000d";
 
   /** Live on page 5, with no media type, title, subject or number. */
@@ -52,7 +52,7 @@ public final class FakeKamerServer implements AutoCloseable {
           A, fixture("a-v1.pdf"),
           A_V2, fixture("a-v2.pdf"),
           B, fixture("b.docx"),
-          D, filled(4096),
+          D, filled(32 * 1024),
           E, ascii("fixture: a document the feed says little about"));
 
   private final HttpServer server;

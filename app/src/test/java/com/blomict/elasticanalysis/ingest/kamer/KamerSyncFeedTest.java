@@ -46,7 +46,7 @@ class KamerSyncFeedTest {
   private static KamerSyncFeed feed() {
     KamerProperties properties =
         new KamerProperties(
-            SERVER.page(1), Duration.ZERO, 1, Duration.ZERO, DataSize.ofKilobytes(1), "test");
+            SERVER.page(1), Duration.ZERO, 1, Duration.ZERO, DataSize.ofKilobytes(16), "test");
     PoliteHttpClient http =
         new PoliteHttpClient(
             HttpClient.newHttpClient(),

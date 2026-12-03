@@ -82,7 +82,7 @@ class StackIntegrationTest {
   static void kamer(DynamicPropertyRegistry registry) {
     registry.add("elastic-analysis.kamer.start-url", () -> KAMER.page(1).toString());
     registry.add("elastic-analysis.kamer.request-interval", () -> "0s");
-    registry.add("elastic-analysis.kamer.max-file-size", () -> "1KB");
+    registry.add("elastic-analysis.kamer.max-file-size", () -> "16KB");
   }
 
   @AfterAll
@@ -209,6 +209,17 @@ class StackIntegrationTest {
     assertEquals(new BackfillReport(2, 2, 0), backfill("?limit=50"));
     assertEquals(new BackfillReport(0, 0, 0), backfill(""));
     assertFoundInText("hoorzitting");
+    assertTextProvenance();
+
+    // A reading that timed out, perhaps only because the machine was busy, is tried again.
+    jdbc.update(
+        """
+        UPDATE document_text
+        SET status = 'TIMED_OUT', text = '', text_hash = encode(sha256(''::bytea), 'hex')
+        WHERE content_hash = ?\
+        """,
+        A_V2_HASH);
+    assertEquals(new BackfillReport(1, 1, 0), backfill(""));
     assertTextProvenance();
 
     // A fresh index object adds the text field to the monthly indices that already exist.

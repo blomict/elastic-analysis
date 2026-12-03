@@ -46,7 +46,8 @@ stopped; a version that was stored but not yet indexed when a run stopped is ind
 Search hits carry their provenance (the stored row, the source URL and the content hash) and up
 to two passages of the text with the matching words marked. The full text is left out of results.
 
-Originals stored before text extraction existed get their text without being downloaded again:
+Originals stored before text extraction existed get their text without being downloaded again;
+the same call retries files whose reading timed out:
 
 ```
 curl -X POST "http://localhost:8080/api/extract/backfill?limit=200"
