@@ -23,3 +23,17 @@ services:
       POSTGRES_PASSWORD: local-dev-only
     ports:
       - "5432"
+
+  # Identity provider for local development: the realm, its roles and three users are imported
+  # from keycloak/realm-local-dev.json. Tokens name http://localhost:8180 as their issuer, which is
+  # the issuer the application trusts, so the port is fixed.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-dev-only
+    volumes:
+      - ./keycloak/realm-local-dev.json:/opt/keycloak/data/import/realm-local-dev.json:ro
+    ports:
+      - "8180:8080"

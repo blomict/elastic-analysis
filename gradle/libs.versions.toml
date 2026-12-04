@@ -6,6 +6,7 @@ google-java-format = "2.0.0"
 jacoco = "0.8.16"
 elasticsearch = "9.5.7"
 tika = "4.2.0"
+archunit = "1.5.1"
 
 [libraries]
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
@@ -15,6 +16,7 @@ elasticsearch-java = { module = "co.elastic.clients:elasticsearch-java", version
 tika-core = { module = "org.apache.tika:tika-core", version.ref = "tika" }
 tika-parser-pdf = { module = "org.apache.tika:tika-parser-pdf-module", version.ref = "tika" }
 tika-parser-microsoft = { module = "org.apache.tika:tika-parser-microsoft-module", version.ref = "tika" }
+archunit = { module = "com.tngtech.archunit:archunit", version.ref = "archunit" }
 
 # Gradle plugins, used as dependencies of build-logic.
 spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version = "8.12.0" }
