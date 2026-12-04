@@ -1,7 +1,9 @@
 package com.blomict.elasticanalysis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -13,13 +15,22 @@ import com.blomict.elasticanalysis.provenance.ContentHash;
 import com.blomict.elasticanalysis.search.DocumentIndex;
 import com.blomict.elasticanalysis.search.IndexedDocument;
 import com.blomict.elasticanalysis.search.SearchHit;
+import com.blomict.elasticanalysis.search.SearchLogEntry;
+import com.blomict.elasticanalysis.security.Roles;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,10 +38,21 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.testcontainers.service.connection.Ssl;
+import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
@@ -43,7 +65,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Runs the application against the same Elasticsearch and PostgreSQL versions as compose.yaml, and
  * against a stand-in for the Kamer's SyncFeed. Elasticsearch keeps its default security: a password
- * and TLS with its own certificate authority.
+ * and TLS with its own certificate authority. Access tokens are signed with a key made for the test
+ * run, in the shape Keycloak gives them.
  */
 @Tag("docker")
 @Testcontainers(disabledWithoutDocker = true)
@@ -65,6 +88,10 @@ class StackIntegrationTest {
       ContentHash.of(FakeKamerServer.file(FakeKamerServer.A_V2)).hex();
   private static final JsonMapper JSON = new JsonMapper();
   private static final HttpClient HTTP = HttpClient.newHttpClient();
+  private static final KeyPair SIGNING_KEY = rsaKeyPair();
+  private static final String ANALYST = token("analyst", Roles.ANALYST);
+  private static final String OPERATOR = token("operator", Roles.OPERATOR);
+  private static final String OVERSEER = token("overseer", Roles.OVERSEER);
 
   @Autowired private ElasticsearchClient elasticsearch;
   @Autowired private JdbcTemplate jdbc;
@@ -75,6 +102,46 @@ class StackIntegrationTest {
       return FakeKamerServer.start();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  private static KeyPair rsaKeyPair() {
+    try {
+      KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+      generator.initialize(2048);
+      return generator.generateKeyPair();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Signs an access token like Keycloak's: a subject, a username and realm roles. */
+  private static String token(String username, String... roles) {
+    JwtEncoder encoder =
+        NimbusJwtEncoder.withKeyPair(
+                (RSAPublicKey) SIGNING_KEY.getPublic(), (RSAPrivateKey) SIGNING_KEY.getPrivate())
+            .build();
+    Instant now = Instant.now();
+    JwtClaimsSet claims =
+        JwtClaimsSet.builder()
+            .subject("id-of-" + username)
+            .claim("preferred_username", username)
+            .claim("realm_access", Map.of("roles", List.of(roles)))
+            .issuedAt(now)
+            .expiresAt(now.plusSeconds(3600))
+            .build();
+    return encoder
+        .encode(JwtEncoderParameters.from(JwsHeader.with(SignatureAlgorithm.RS256).build(), claims))
+        .getTokenValue();
+  }
+
+  /** Accepts the tokens this test signs, in place of the Keycloak issuer. */
+  @TestConfiguration(proxyBeanMethods = false)
+  static class TestTokens {
+
+    @Bean
+    JwtDecoder jwtDecoder() {
+      return NimbusJwtDecoder.withPublicKey((RSAPublicKey) SIGNING_KEY.getPublic()).build();
     }
   }
 
@@ -122,7 +189,8 @@ class StackIntegrationTest {
             String.class);
     assertTrue(
         tables.containsAll(
-            List.of("document", "document_content", "document_text", "ingest_cursor")),
+            List.of(
+                "document", "document_content", "document_text", "ingest_cursor", "search_log")),
         () -> "tables: " + tables);
   }
 
@@ -227,6 +295,52 @@ class StackIntegrationTest {
     assertFoundInText("hoorzitting");
   }
 
+  @Test
+  void eachEndpointAnswersOneRoleOnly() throws Exception {
+    assertEquals(200, send("GET", "/actuator/health", null).statusCode(), "health is public");
+    assertEquals(401, send("GET", "/api/search?q=x", null).statusCode(), "no token");
+    assertEquals(401, send("GET", "/api/search?q=x", "not-a-token").statusCode());
+    assertEquals(401, send("GET", "/api/search?q=x", token("nobody") + "x").statusCode());
+    assertEquals(403, send("GET", "/api/search?q=x", token("nobody")).statusCode(), "no role");
+
+    assertEquals(403, send("GET", "/api/search?q=x", OPERATOR).statusCode());
+    assertEquals(403, send("GET", "/api/search?q=x", OVERSEER).statusCode());
+    assertEquals(403, send("POST", "/api/ingest/tweedekamer", ANALYST).statusCode());
+    assertEquals(403, send("POST", "/api/extract/backfill", OVERSEER).statusCode());
+    assertEquals(403, send("GET", "/api/audit/searches", ANALYST).statusCode());
+    assertEquals(403, send("GET", "/api/audit/searches", OPERATOR).statusCode());
+    assertEquals(403, send("DELETE", "/api/search", ANALYST).statusCode(), "not listed");
+
+    assertEquals(200, send("GET", "/api/search?q=x", ANALYST).statusCode());
+    assertEquals(200, send("GET", "/api/audit/searches", OVERSEER).statusCode());
+  }
+
+  @Test
+  void everySearchIsLoggedAndTheLogCannotBeChanged() throws Exception {
+    collectEverything();
+    assertEquals(1, search("hoorzitting").length);
+
+    HttpResponse<String> response = send("GET", "/api/audit/searches?limit=1", OVERSEER);
+    assertEquals(200, response.statusCode(), response::body);
+    SearchLogEntry entry = JSON.readValue(response.body(), SearchLogEntry[].class)[0];
+    assertEquals("hoorzitting", entry.query());
+    assertEquals("id-of-analyst", entry.subject());
+    assertEquals("analyst", entry.username());
+    assertEquals(Integer.valueOf(1), entry.resultCount());
+    assertNotNull(entry.finishedAt());
+
+    assertThrows(DataAccessException.class, () -> jdbc.update("DELETE FROM search_log"));
+    assertThrows(DataAccessException.class, () -> jdbc.execute("TRUNCATE search_log"));
+    assertThrows(
+        DataAccessException.class,
+        () ->
+            jdbc.update("UPDATE search_log SET query = 'something else' WHERE id = ?", entry.id()));
+    assertThrows(
+        DataAccessException.class,
+        () -> jdbc.update("UPDATE search_log SET result_count = 0 WHERE id = ?", entry.id()),
+        "a completed entry stays as it is");
+  }
+
   /** Collects all three pages: A's two versions and B, which ends up withdrawn. */
   private void collectEverything() throws IOException, InterruptedException {
     ingest("/api/ingest/tweedekamer?batches=5");
@@ -270,19 +384,26 @@ class StackIntegrationTest {
     return JSON.readValue(response.body(), BackfillReport.class);
   }
 
+  /** Posts as an operator, who runs collection and extraction. */
   private HttpResponse<String> post(String path) throws IOException, InterruptedException {
-    return HTTP.send(
-        HttpRequest.newBuilder(local(path)).POST(HttpRequest.BodyPublishers.noBody()).build(),
-        HttpResponse.BodyHandlers.ofString());
+    return send("POST", path, OPERATOR);
   }
 
+  /** Searches as an analyst. */
   private SearchHit[] search(String words) throws IOException, InterruptedException {
-    HttpResponse<String> response =
-        HTTP.send(
-            HttpRequest.newBuilder(local("/api/search?q=" + words)).GET().build(),
-            HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response = send("GET", "/api/search?q=" + words, ANALYST);
     assertEquals(200, response.statusCode(), response::body);
     return JSON.readValue(response.body(), SearchHit[].class);
+  }
+
+  private HttpResponse<String> send(String method, String path, @Nullable String token)
+      throws IOException, InterruptedException {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(local(path)).method(method, HttpRequest.BodyPublishers.noBody());
+    if (token != null) {
+      request.header("Authorization", "Bearer " + token);
+    }
+    return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
 
   private URI local(String path) {

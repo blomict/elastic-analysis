@@ -1,0 +1,58 @@
+{
+  "realm": "elastic-analysis",
+  "displayName": "elastic-analysis (local development only)",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      { "name": "analyst", "description": "Searches the collected documents" },
+      { "name": "operator", "description": "Runs collection and text extraction" },
+      { "name": "overseer", "description": "Reads the search log" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "elastic-analysis-cli",
+      "name": "Command line, local development only",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "directAccessGrantsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "analyst",
+      "enabled": true,
+      "email": "analyst@example.org",
+      "emailVerified": true,
+      "firstName": "Ada",
+      "lastName": "Analyst",
+      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
+      "realmRoles": ["analyst"]
+    },
+    {
+      "username": "operator",
+      "enabled": true,
+      "email": "operator@example.org",
+      "emailVerified": true,
+      "firstName": "Otto",
+      "lastName": "Operator",
+      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
+      "realmRoles": ["operator"]
+    },
+    {
+      "username": "overseer",
+      "enabled": true,
+      "email": "overseer@example.org",
+      "emailVerified": true,
+      "firstName": "Olga",
+      "lastName": "Overseer",
+      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
+      "realmRoles": ["overseer"]
+    }
+  ]
+}

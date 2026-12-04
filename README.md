@@ -23,14 +23,39 @@ skipped; `./gradlew build -PskipDockerTests` leaves them out explicitly.
 ./gradlew :app:bootRun
 ```
 
-Spring Boot starts the services in `compose.yaml` (Elasticsearch 9.5.7 and PostgreSQL 18.7) and
-connects to them. The health endpoint is at http://localhost:8080/actuator/health.
+Spring Boot starts the services in `compose.yaml` (Elasticsearch 9.5.7, PostgreSQL 18.7 and
+Keycloak 26.8.2) and connects to them. If some of them are already running, it starts none, so
+after `compose.yaml` changes run `docker compose up -d` first. The health endpoint is at
+http://localhost:8080/actuator/health.
+
+### Signing in
+
+Every API call needs an access token from Keycloak, and each endpoint answers one role:
+
+| Role | May | Endpoints |
+| --- | --- | --- |
+| `analyst` | search | `GET /api/search` |
+| `operator` | run collection and text extraction | `POST /api/ingest/{source}`, `POST /api/extract/backfill` |
+| `overseer` | read the search log | `GET /api/audit/searches` |
+
+The local realm (`keycloak/realm-local-dev.json`) has one user per role, named after the role, all
+with the password `local-dev-only`. It allows the password grant for a command-line client and
+plain HTTP; both are for local development only.
+
+```
+curl -d grant_type=password -d client_id=elastic-analysis-cli -d username=analyst \
+     -d password=local-dev-only \
+     http://localhost:8180/realms/elastic-analysis/protocol/openid-connect/token
+```
+
+Send the `access_token` from the answer as `Authorization: Bearer <token>`. Tokens last 15
+minutes.
 
 ### Collecting and searching
 
 ```
-curl -X POST "http://localhost:8080/api/ingest/tweedekamer?batches=1"
-curl "http://localhost:8080/api/search?q=minister"
+curl -X POST -H "Authorization: Bearer $OPERATOR_TOKEN" "http://localhost:8080/api/ingest/tweedekamer?batches=1"
+curl -H "Authorization: Bearer $ANALYST_TOKEN" "http://localhost:8080/api/search?q=minister"
 ```
 
 The first call reads one page (up to 250 entries) of the Tweede Kamer's open data
@@ -46,11 +71,16 @@ stopped; a version that was stored but not yet indexed when a run stopped is ind
 Search hits carry their provenance (the stored row, the source URL and the content hash) and up
 to two passages of the text with the matching words marked. The full text is left out of results.
 
+Every search goes through one gateway that writes it to the search log before it runs: who, when,
+what, and how many hits. An overseer reads the log at `GET /api/audit/searches`. The database
+refuses to delete log entries or change them once complete, and an architecture test fails the
+build if any other code searches the index.
+
 Originals stored before text extraction existed get their text without being downloaded again;
 the same call retries files whose reading timed out:
 
 ```
-curl -X POST "http://localhost:8080/api/extract/backfill?limit=200"
+curl -X POST -H "Authorization: Bearer $OPERATOR_TOKEN" "http://localhost:8080/api/extract/backfill?limit=200"
 ```
 
 | Setting | Default | Meaning |
@@ -66,7 +96,7 @@ Tika parses inside the application. Files are limited in size, time and output, 
 to exhaust memory could still affect the process; isolating the parser in its own process is on
 the roadmap.
 
-There is no access control yet: run it on your own machine only.
+Run it on your own machine only: the local Keycloak realm and its passwords are for development.
 
 ## Data
 
