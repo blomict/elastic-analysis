@@ -6,9 +6,22 @@
   "accessTokenLifespan": 900,
   "roles": {
     "realm": [
-      { "name": "analyst", "description": "Searches the collected documents" },
-      { "name": "operator", "description": "Runs collection and text extraction" },
-      { "name": "overseer", "description": "Reads the search log" }
+      {
+        "name": "analyst",
+        "description": "Searches the collected documents"
+      },
+      {
+        "name": "operator",
+        "description": "Runs collection and text extraction"
+      },
+      {
+        "name": "coordinator",
+        "description": "Opens and closes cases"
+      },
+      {
+        "name": "overseer",
+        "description": "Reads the search log"
+      }
     ]
   },
   "clients": [
@@ -31,8 +44,16 @@
       "emailVerified": true,
       "firstName": "Ada",
       "lastName": "Analyst",
-      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
-      "realmRoles": ["analyst"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local-dev-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "analyst"
+      ]
     },
     {
       "username": "operator",
@@ -41,8 +62,34 @@
       "emailVerified": true,
       "firstName": "Otto",
       "lastName": "Operator",
-      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
-      "realmRoles": ["operator"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local-dev-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "operator"
+      ]
+    },
+    {
+      "username": "coordinator",
+      "enabled": true,
+      "email": "coordinator@example.org",
+      "emailVerified": true,
+      "firstName": "Cora",
+      "lastName": "Coordinator",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local-dev-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "coordinator"
+      ]
     },
     {
       "username": "overseer",
@@ -51,8 +98,16 @@
       "emailVerified": true,
       "firstName": "Olga",
       "lastName": "Overseer",
-      "credentials": [{ "type": "password", "value": "local-dev-only", "temporary": false }],
-      "realmRoles": ["overseer"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local-dev-only",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "overseer"
+      ]
     }
   ]
 }

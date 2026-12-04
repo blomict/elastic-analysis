@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.indices.resolve_index.ResolveIndexItem;
+import com.blomict.elasticanalysis.cases.InvestigationCase;
 import com.blomict.elasticanalysis.extract.BackfillReport;
 import com.blomict.elasticanalysis.ingest.IngestReport;
 import com.blomict.elasticanalysis.ingest.kamer.FakeKamerServer;
@@ -31,6 +32,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,6 +94,11 @@ class StackIntegrationTest {
   private static final String ANALYST = token("analyst", Roles.ANALYST);
   private static final String OPERATOR = token("operator", Roles.OPERATOR);
   private static final String OVERSEER = token("overseer", Roles.OVERSEER);
+  private static final String COORDINATOR = token("coordinator", Roles.COORDINATOR);
+  private static final String PURPOSE = "Check that searching stays within its case.";
+
+  /** A case the analyst belongs to, opened afresh for every test. */
+  private UUID caseId = new UUID(0, 0);
 
   @Autowired private ElasticsearchClient elasticsearch;
   @Autowired private JdbcTemplate jdbc;
@@ -173,6 +180,8 @@ class StackIntegrationTest {
     if (!indices.isEmpty()) {
       elasticsearch.indices().delete(request -> request.index(indices));
     }
+    // Cases and the search log are kept for good, so each test opens its own case.
+    caseId = openCase(List.of("analyst"));
   }
 
   @Test
@@ -297,22 +306,128 @@ class StackIntegrationTest {
 
   @Test
   void eachEndpointAnswersOneRoleOnly() throws Exception {
+    String search = "/api/search?q=x&case=" + caseId;
     assertEquals(200, send("GET", "/actuator/health", null).statusCode(), "health is public");
-    assertEquals(401, send("GET", "/api/search?q=x", null).statusCode(), "no token");
-    assertEquals(401, send("GET", "/api/search?q=x", "not-a-token").statusCode());
-    assertEquals(401, send("GET", "/api/search?q=x", token("nobody") + "x").statusCode());
-    assertEquals(403, send("GET", "/api/search?q=x", token("nobody")).statusCode(), "no role");
+    assertEquals(401, send("GET", search, null).statusCode(), "no token");
+    assertEquals(401, send("GET", search, "not-a-token").statusCode());
+    assertEquals(401, send("GET", search, token("nobody") + "x").statusCode());
+    assertEquals(403, send("GET", search, token("nobody")).statusCode(), "no role");
 
-    assertEquals(403, send("GET", "/api/search?q=x", OPERATOR).statusCode());
-    assertEquals(403, send("GET", "/api/search?q=x", OVERSEER).statusCode());
+    assertEquals(403, send("GET", search, OPERATOR).statusCode());
+    assertEquals(403, send("GET", search, OVERSEER).statusCode());
+    assertEquals(403, send("GET", search, COORDINATOR).statusCode());
     assertEquals(403, send("POST", "/api/ingest/tweedekamer", ANALYST).statusCode());
     assertEquals(403, send("POST", "/api/extract/backfill", OVERSEER).statusCode());
     assertEquals(403, send("GET", "/api/audit/searches", ANALYST).statusCode());
     assertEquals(403, send("GET", "/api/audit/searches", OPERATOR).statusCode());
+    assertEquals(403, send("GET", "/api/audit/searches", COORDINATOR).statusCode());
+    assertEquals(403, send("GET", "/api/cases", ANALYST).statusCode());
+    assertEquals(403, send("POST", "/api/cases", ANALYST).statusCode());
+    assertEquals(403, send("POST", "/api/cases", OVERSEER).statusCode());
+    assertEquals(403, send("POST", "/api/cases/" + caseId + "/close", ANALYST).statusCode());
     assertEquals(403, send("DELETE", "/api/search", ANALYST).statusCode(), "not listed");
 
-    assertEquals(200, send("GET", "/api/search?q=x", ANALYST).statusCode());
+    assertEquals(200, send("GET", search, ANALYST).statusCode());
     assertEquals(200, send("GET", "/api/audit/searches", OVERSEER).statusCode());
+    assertEquals(200, send("GET", "/api/cases", OVERSEER).statusCode());
+    assertEquals(200, send("GET", "/api/cases", COORDINATOR).statusCode());
+  }
+
+  @Test
+  void searchingIsBoundToAnOpenCaseTheAnalystBelongsTo() throws Exception {
+    UUID othersCase = openCase(List.of("someone-else"));
+    UUID closedCase = openCase(List.of("analyst"));
+    assertEquals(
+        200, send("POST", "/api/cases/" + closedCase + "/close", COORDINATOR).statusCode());
+    UUID expiredCase = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO investigation_case
+            (id, reference, title, purpose, opened_by, opened_at, closes_at)
+        VALUES (?, ?, 'Expired', ?, 'test', now() - INTERVAL '2 days', now() - INTERVAL '1 day')\
+        """,
+        expiredCase,
+        "EXPIRED-" + expiredCase,
+        PURPOSE);
+    jdbc.update("INSERT INTO case_member (case_id, username) VALUES (?, 'analyst')", expiredCase);
+    UUID noCase = UUID.randomUUID();
+
+    assertEquals(200, searchIn(caseId).statusCode());
+    assertEquals(403, searchIn(othersCase).statusCode(), "not a member");
+    assertEquals(403, searchIn(closedCase).statusCode(), "closed early");
+    assertEquals(403, searchIn(expiredCase).statusCode(), "past its end");
+    assertEquals(403, searchIn(noCase).statusCode(), "no such case");
+    assertEquals(400, send("GET", "/api/search?q=x", ANALYST).statusCode(), "no case named");
+    assertEquals(400, send("GET", "/api/search?q=x&case=nonsense", ANALYST).statusCode());
+
+    // The overseer sees each refusal with its reason; the analyst only saw 403.
+    HttpResponse<String> response = send("GET", "/api/audit/searches?limit=5", OVERSEER);
+    assertEquals(200, response.statusCode(), response::body);
+    SearchLogEntry[] log = JSON.readValue(response.body(), SearchLogEntry[].class);
+    assertRefused(log[0], null, "there is no case " + noCase);
+    assertRefused(log[1], expiredCase, "case EXPIRED-" + expiredCase + " is closed");
+    assertRefused(log[2], closedCase, " is closed");
+    assertRefused(log[3], othersCase, "analyst is not a member of case ");
+    assertEquals(caseId, log[4].caseId());
+    assertNull(log[4].refusal());
+    assertEquals(Integer.valueOf(0), log[4].resultCount());
+
+    assertEquals(
+        409, send("POST", "/api/cases/" + closedCase + "/close", COORDINATOR).statusCode());
+    assertEquals(404, send("POST", "/api/cases/" + noCase + "/close", COORDINATOR).statusCode());
+  }
+
+  @Test
+  void casesAreCheckedAndCannotBeRewritten() throws Exception {
+    HttpResponse<String> tooShort =
+        sendJson(
+            "POST",
+            "/api/cases",
+            COORDINATOR,
+            caseRequest("SHORT-1", "Because.", List.of("analyst")));
+    assertEquals(400, tooShort.statusCode());
+    assertTrue(tooShort.body().contains("purpose must be at least 20 characters"), tooShort::body);
+
+    String reference = "DUPLICATE-" + UUID.randomUUID();
+    assertEquals(
+        201,
+        sendJson(
+                "POST",
+                "/api/cases",
+                COORDINATOR,
+                caseRequest(reference, PURPOSE, List.of("analyst")))
+            .statusCode());
+    HttpResponse<String> duplicate =
+        sendJson(
+            "POST", "/api/cases", COORDINATOR, caseRequest(reference, PURPOSE, List.of("analyst")));
+    assertEquals(409, duplicate.statusCode());
+    assertTrue(duplicate.body().contains("is in use"), duplicate::body);
+
+    HttpResponse<String> listed = send("GET", "/api/cases", OVERSEER);
+    InvestigationCase ours =
+        List.of(JSON.readValue(listed.body(), InvestigationCase[].class)).stream()
+            .filter(investigation -> investigation.id().equals(caseId))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(PURPOSE, ours.purpose());
+    assertEquals(List.of("analyst"), ours.members());
+    assertEquals("id-of-coordinator", ours.openedBy());
+    assertEquals(ours.openedAt().plusDays(30), ours.closesAt());
+
+    assertThrows(
+        DataAccessException.class,
+        () -> jdbc.update("UPDATE investigation_case SET purpose = 'other' WHERE id = ?", caseId));
+    assertThrows(
+        DataAccessException.class,
+        () -> jdbc.update("DELETE FROM investigation_case WHERE id = ?", caseId));
+    assertThrows(
+        DataAccessException.class,
+        () -> jdbc.update("DELETE FROM case_member WHERE case_id = ?", caseId));
+    assertThrows(
+        DataAccessException.class,
+        () ->
+            jdbc.update(
+                "INSERT INTO case_member (case_id, username) VALUES (?, 'x')", UUID.randomUUID()));
   }
 
   @Test
@@ -324,6 +439,8 @@ class StackIntegrationTest {
     assertEquals(200, response.statusCode(), response::body);
     SearchLogEntry entry = JSON.readValue(response.body(), SearchLogEntry[].class)[0];
     assertEquals("hoorzitting", entry.query());
+    assertEquals(caseId, entry.caseId());
+    assertNull(entry.refusal());
     assertEquals("id-of-analyst", entry.subject());
     assertEquals("analyst", entry.username());
     assertEquals(Integer.valueOf(1), entry.resultCount());
@@ -389,19 +506,88 @@ class StackIntegrationTest {
     return send("POST", path, OPERATOR);
   }
 
-  /** Searches as an analyst. */
+  /** Searches as an analyst, in the test's case. */
   private SearchHit[] search(String words) throws IOException, InterruptedException {
-    HttpResponse<String> response = send("GET", "/api/search?q=" + words, ANALYST);
+    HttpResponse<String> response =
+        send("GET", "/api/search?q=" + words + "&case=" + caseId, ANALYST);
     assertEquals(200, response.statusCode(), response::body);
     return JSON.readValue(response.body(), SearchHit[].class);
   }
 
+  private HttpResponse<String> searchIn(UUID investigation)
+      throws IOException, InterruptedException {
+    return send("GET", "/api/search?q=hoorzitting&case=" + investigation, ANALYST);
+  }
+
+  private static void assertRefused(
+      SearchLogEntry entry, @Nullable UUID expectedCase, String reason) {
+    assertEquals(expectedCase, entry.caseId());
+    assertEquals("hoorzitting", entry.query());
+    assertNull(entry.resultCount());
+    assertNull(entry.finishedAt());
+    String refusal = entry.refusal();
+    assertNotNull(refusal);
+    assertTrue(refusal.contains(reason), refusal);
+  }
+
+  private static Map<String, Object> caseRequest(
+      String reference, String purpose, List<String> members) {
+    return Map.of(
+        "reference", reference,
+        "title", "Test case",
+        "purpose", purpose,
+        "members", members,
+        "durationDays", 30);
+  }
+
+  /** Opens a case as the coordinator, with a fresh reference. */
+  private UUID openCase(List<String> members) {
+    try {
+      HttpResponse<String> response =
+          sendJson(
+              "POST",
+              "/api/cases",
+              COORDINATOR,
+              caseRequest("TEST-" + UUID.randomUUID(), PURPOSE, members));
+      assertEquals(201, response.statusCode(), response::body);
+      return JSON.readValue(response.body(), InvestigationCase.class).id();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
   private HttpResponse<String> send(String method, String path, @Nullable String token)
       throws IOException, InterruptedException {
-    HttpRequest.Builder request =
-        HttpRequest.newBuilder(local(path)).method(method, HttpRequest.BodyPublishers.noBody());
+    return send(method, path, token, HttpRequest.BodyPublishers.noBody(), null);
+  }
+
+  private HttpResponse<String> sendJson(
+      String method, String path, String token, Map<String, Object> body)
+      throws IOException, InterruptedException {
+    return send(
+        method,
+        path,
+        token,
+        HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)),
+        "application/json");
+  }
+
+  private HttpResponse<String> send(
+      String method,
+      String path,
+      @Nullable String token,
+      HttpRequest.BodyPublisher body,
+      @Nullable String contentType)
+      throws IOException, InterruptedException {
+    HttpRequest.Builder request = HttpRequest.newBuilder(local(path)).method(method, body);
     if (token != null) {
       request.header("Authorization", "Bearer " + token);
+    }
+    if (contentType != null) {
+      request.header("Content-Type", contentType);
     }
     return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
