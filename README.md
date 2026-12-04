@@ -34,12 +34,14 @@ Every API call needs an access token from Keycloak, and each endpoint answers on
 
 | Role | May | Endpoints |
 | --- | --- | --- |
-| `analyst` | search | `GET /api/search` |
+| `analyst` | search, within a case they belong to | `GET /api/search` |
+| `coordinator` | open and close cases | `POST /api/cases`, `POST /api/cases/{id}/close`, `GET /api/cases` |
 | `operator` | run collection and text extraction | `POST /api/ingest/{source}`, `POST /api/extract/backfill` |
-| `overseer` | read the search log | `GET /api/audit/searches` |
+| `overseer` | read the search log and the cases | `GET /api/audit/searches`, `GET /api/cases` |
 
 The local realm (`keycloak/realm-local-dev.json`) has one user per role, named after the role, all
-with the password `local-dev-only`. It allows the password grant for a command-line client and
+with the password `local-dev-only`. Keycloak imports the realm only when it does not exist yet; after
+the file changes, run `docker compose up -d --force-recreate keycloak`. It allows the password grant for a command-line client and
 plain HTTP; both are for local development only.
 
 ```
@@ -51,11 +53,29 @@ curl -d grant_type=password -d client_id=elastic-analysis-cli -d username=analys
 Send the `access_token` from the answer as `Authorization: Bearer <token>`. Tokens last 15
 minutes.
 
+### Cases
+
+Searching is only allowed inside a case. A coordinator opens one with a reference, a title, a
+stated purpose (at least 20 characters), the analysts who may search in it, and a duration of at
+most 365 days:
+
+```
+curl -H "Authorization: Bearer $COORDINATOR_TOKEN" -H "Content-Type: application/json" \
+     -d '{"reference":"OND-2026-001","title":"Luisterlijn","purpose":"Map who lobbies on the Luisterlijn budget cut.","members":["analyst"],"durationDays":90}' \
+     http://localhost:8080/api/cases
+```
+
+An analyst names the case in every search: `GET /api/search?case=<id>&q=...`. The search is
+refused (403) if the case does not exist, has been closed or has ended, or the analyst is not a
+member. The refusal and its reason go to the search log, so the overseer sees attempts outside a
+case; the analyst is told only that it was refused. The database keeps cases as they were opened:
+the only change it allows is closing a case, once.
+
 ### Collecting and searching
 
 ```
 curl -X POST -H "Authorization: Bearer $OPERATOR_TOKEN" "http://localhost:8080/api/ingest/tweedekamer?batches=1"
-curl -H "Authorization: Bearer $ANALYST_TOKEN" "http://localhost:8080/api/search?q=minister"
+curl -H "Authorization: Bearer $ANALYST_TOKEN" "http://localhost:8080/api/search?case=$CASE_ID&q=minister"
 ```
 
 The first call reads one page (up to 250 entries) of the Tweede Kamer's open data
@@ -71,8 +91,8 @@ stopped; a version that was stored but not yet indexed when a run stopped is ind
 Search hits carry their provenance (the stored row, the source URL and the content hash) and up
 to two passages of the text with the matching words marked. The full text is left out of results.
 
-Every search goes through one gateway that writes it to the search log before it runs: who, when,
-what, and how many hits. An overseer reads the log at `GET /api/audit/searches`. The database
+Every search goes through one gateway that checks the case and writes the search to the search log
+before it runs: who, when, in which case, what, and how many hits. An overseer reads the log at `GET /api/audit/searches`. The database
 refuses to delete log entries or change them once complete, and an architecture test fails the
 build if any other code searches the index.
 

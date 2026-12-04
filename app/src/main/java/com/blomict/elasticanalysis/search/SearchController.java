@@ -2,6 +2,7 @@ package com.blomict.elasticanalysis.search;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,8 +26,9 @@ public class SearchController {
   }
 
   /**
-   * Searches the collected documents.
+   * Searches the collected documents within a case.
    *
+   * @param caseId the case the search is for; the caller must be a member and the case open
    * @param query the words to search for
    * @param size the most hits to return, between 1 and 100
    * @param authentication the caller's access token
@@ -35,6 +37,7 @@ public class SearchController {
    */
   @GetMapping("/api/search")
   public List<SearchHit> search(
+      @RequestParam("case") UUID caseId,
       @RequestParam("q") String query,
       @RequestParam(name = "size", defaultValue = "20") int size,
       JwtAuthenticationToken authentication)
@@ -43,6 +46,6 @@ public class SearchController {
         new Searcher(
             authentication.getName(),
             authentication.getToken().getClaimAsString("preferred_username"));
-    return gateway.search(searcher, query, Math.clamp(size, 1, MAX_SIZE));
+    return gateway.search(searcher, caseId, query, Math.clamp(size, 1, MAX_SIZE));
   }
 }
