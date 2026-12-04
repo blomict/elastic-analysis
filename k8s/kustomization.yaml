@@ -1,0 +1,22 @@
+# elastic-analysis on Kubernetes: the application and the services it needs, in one namespace.
+# `kubectl apply -k k8s` deploys it; k8s/smoke-test.sh also loads the Keycloak realm and checks the
+# result end to end. The passwords below are for local and CI clusters only; a real deployment
+# takes them from a secret store instead.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: elastic-analysis
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: elastic-analysis
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - elasticsearch.yaml
+  - keycloak.yaml
+  - app.yaml
+secretGenerator:
+  - name: elastic-analysis-secrets
+    literals:
+      - postgres-password=local-dev-only
+      - elastic-password=local-dev-only
+      - keycloak-admin-password=local-dev-only

@@ -12,7 +12,7 @@ import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * The API's access rules. Every request needs a valid access token from the configured issuer,
- * except the health check; each endpoint answers one role only, and anything not listed is denied.
+ * except the health checks; each endpoint answers one role only, and anything not listed is denied.
  * The API is stateless: no sessions and no cookies, so no CSRF tokens either.
  */
 @Configuration(proxyBeanMethods = false)
@@ -26,7 +26,8 @@ class SecurityConfiguration {
     tokens.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRoles());
     http.authorizeHttpRequests(requests ->
             requests
-                .requestMatchers(HttpMethod.GET, "/actuator/health")
+                // Health, liveness and readiness, for Kubernetes probes; no details are shown.
+                .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**")
                 .permitAll()
                 // Error responses are rendered by a second dispatch to /error; without this an
                 // authorised request that ends in 404 would be answered with 403.

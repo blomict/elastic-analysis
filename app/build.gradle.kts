@@ -39,3 +39,8 @@ dependencies {
 tasks.bootRun {
     workingDir = rootDir
 }
+
+// A fixed name, so the Dockerfile can copy it.
+tasks.bootJar {
+    archiveFileName = "app.jar"
+}

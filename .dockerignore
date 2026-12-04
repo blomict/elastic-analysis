@@ -1,0 +1,3 @@
+# The image needs only the application jar; nothing else is sent to the builder.
+*
+!app/build/libs/app.jar
