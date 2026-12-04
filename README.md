@@ -118,6 +118,28 @@ the roadmap.
 
 Run it on your own machine only: the local Keycloak realm and its passwords are for development.
 
+## Running on Kubernetes
+
+`k8s/` deploys the application with PostgreSQL, Elasticsearch and Keycloak into one namespace with
+Kustomize. The application runs as a non-root user with a read-only root file system, no Linux
+capabilities and the default seccomp profile; Kubernetes probes use its liveness and readiness
+endpoints. On every pull request CI builds the image, deploys everything to a throwaway
+[kind](https://kind.sigs.k8s.io/) cluster and runs `k8s/smoke-test.sh`: the services become
+ready, a request without a token is refused, a coordinator opens a case and an analyst searches in
+it. To do the same locally (Linux, macOS, or Git Bash on Windows, with Docker, kind and kubectl):
+
+```
+./gradlew :app:bootJar
+docker build --tag elastic-analysis:local .
+kind create cluster --name elastic-analysis
+kind load docker-image elastic-analysis:local --name elastic-analysis
+bash k8s/smoke-test.sh
+```
+
+The secrets in `k8s/kustomization.yaml`, the Keycloak realm and Keycloak's development mode are for
+local and CI clusters only; a real deployment takes secrets from a secret store, runs Keycloak in
+production mode behind TLS, and adds network policies.
+
 ## Data
 
 Tweede Kamer open data is published under [CC0](https://opendata.tweedekamer.nl/). The collector

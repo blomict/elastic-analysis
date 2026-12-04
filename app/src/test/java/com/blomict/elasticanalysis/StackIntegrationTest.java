@@ -308,6 +308,8 @@ class StackIntegrationTest {
   void eachEndpointAnswersOneRoleOnly() throws Exception {
     String search = "/api/search?q=x&case=" + caseId;
     assertEquals(200, send("GET", "/actuator/health", null).statusCode(), "health is public");
+    assertEquals(200, send("GET", "/actuator/health/liveness", null).statusCode());
+    assertEquals(200, send("GET", "/actuator/health/readiness", null).statusCode());
     assertEquals(401, send("GET", search, null).statusCode(), "no token");
     assertEquals(401, send("GET", search, "not-a-token").statusCode());
     assertEquals(401, send("GET", search, token("nobody") + "x").statusCode());
