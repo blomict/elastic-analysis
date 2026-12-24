@@ -24,4 +24,4 @@ errorprone-gradle-plugin = { module = "net.ltgt.gradle:gradle-errorprone-plugin"
 
 [plugins]
 # Spring Boot 4.2 manages the versions of Spring, JUnit, Testcontainers and the Elasticsearch client.
-spring-boot = { id = "org.springframework.boot", version = "4.2.0" }
+spring-boot = { id = "org.springframework.boot", version = "4.2.1" }
