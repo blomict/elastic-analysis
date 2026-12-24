@@ -4,7 +4,7 @@ errorprone = "2.53.0"
 nullaway = "0.14.4"
 google-java-format = "2.0.0"
 jacoco = "0.8.16"
-elasticsearch = "9.5.7"
+elasticsearch = "9.5.8"
 tika = "4.2.0"
 archunit = "1.5.1"
 
